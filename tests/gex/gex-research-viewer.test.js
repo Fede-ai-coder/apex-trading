@@ -58,3 +58,27 @@ test('entrypoint is standalone and uses a restrictive CSP, not the monolith',()=
   assert.match(html,/connect-src 'none'/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/<script[^>]*>[^<]+<\/script>/);
   assert.doesNotMatch(js,/\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|innerHTML|outerHTML|DOMParser|eval)\b/);
 });
+
+test('main navigation is a single static isolated link, with exact historical reversal',()=>{
+  const root=path.resolve(__dirname,'../..');
+  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+  const {undoApprovedGexNavigation,historicalShippedIndex}=require('../lib/portfolio-unrealized-pnl-undo.js');
+  // This suite also runs in a shallow checkout. Verify the complete
+  // reconstructed prior Git blob without assuming historical commits exist.
+  const blob=(source)=>{const b=Buffer.from(source,'utf8');return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');};
+  const base=undoApprovedGexNavigation(html);
+  assert.equal(blob(base),'2de425e324958ec8431edf86ddd40362a5ac172f');
+  assert.equal(blob(html),'fc2464363f6f474a91242f1c692a91833029c6ad');
+  const line="      <a class=\"ntab\" id=\"gex-research-link\" href=\"./gex-research.html\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Offline research only (opens in a new tab)\" style=\"text-decoration:none\">GEX RESEARCH</a>\n";
+  const seam='    </nav>\n    <button class="tbtn" onclick="showSecTab(\'system\')"';
+  assert.equal(base.split(seam).length,2);
+  assert.equal(html,base.replace(seam,line+seam));
+  assert.equal(html.split('id="gex-research-link"').length,2);
+  assert.equal(undoApprovedGexNavigation(html),base);
+  // The full-history frontend contracts also exercise historicalShippedIndex(html).
+  for(const mutant of [html+' ',html.replace('rel="noopener noreferrer"','rel="opener"'),html.replace(line,line+line),html.replace(line,'' )+' ']){
+    assert.equal(undoApprovedGexNavigation(mutant),mutant);
+    assert.throws(()=>historicalShippedIndex(mutant),/UNAPPROVED_SHIPPED_INDEX/);
+  }
+  assert.equal(undoApprovedGexNavigation(base),base);
+});
