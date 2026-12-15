@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: node --test tests/gex-research-viewer.test.js
+      - run: node --test tests/gex/gex-research-viewer.test.js
   pinned-backend:
     if: ${{ vars.BACKEND_READ_TOKEN_CONFIGURED == 'true' }}
     runs-on: ubuntu-latest

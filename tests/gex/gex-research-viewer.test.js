@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),{webcrypto,createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path');
-const {parseExport,verifyExport,mount,MAX}=require('../js/ui/gex-research-panel.js');
+const {parseExport,verifyExport,mount,MAX}=require('../../js/ui/gex-research-panel.js');
 const warning='SHADOW / UNATTESTED — OFFLINE. Not live. No operational authorization. Report integrity is not independent source attestation.';
 const wrap=(body,version='R3',head='<style>ignored')=>'<!doctype html><html lang="en"><head>'+head+'</style></head><body><main><h1>APEX GEX — Research dashboard '+version+'</h1><p class="warning">'+warning+'</p>'+body+'</main></body></html>';
 class Node {
@@ -54,7 +54,7 @@ test('changing selection or digest and clearing invalidate in-flight results',as
   id('pin').value='0'.repeat(64);await id('open').handlers.click();assert.equal(id('output').children.length,0);assert.match(id('status').textContent,/EXPORT_DIGEST_MISMATCH/);
 });
 test('entrypoint is standalone and uses a restrictive CSP, not the monolith',()=>{
-  const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'gex-research.html'),'utf8'),js=fs.readFileSync(path.join(root,'js/ui/gex-research-panel.js'),'utf8');
+  const root=path.resolve(__dirname,'../..'),html=fs.readFileSync(path.join(root,'gex-research.html'),'utf8'),js=fs.readFileSync(path.join(root,'js/ui/gex-research-panel.js'),'utf8');
   assert.match(html,/connect-src 'none'/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/<script[^>]*>[^<]+<\/script>/);
   assert.doesNotMatch(js,/\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|innerHTML|outerHTML|DOMParser|eval)\b/);
 });
