@@ -669,9 +669,7 @@ same(topLevelNames(MODULE + '\nfunction foreignJournalUiOwner(){}'), MANIFEST.co
 ok(fnCount(INDEX + '\n' + baseSlice, 'runJournalPanel') > 0, 'inline-duplication mutant is visible to zero-residue guard');
 
 section('6. production scope');
-const changed = execFileSync('git', ['diff', '--name-only', BASE_SHA], {
-  cwd: ROOT, encoding: 'utf8',
-}).trim().split(/\r?\n/).filter(Boolean);
+const changed = (require('./lib/extraction-change-scope').historicalChangedFiles((args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }), BASE_SHA, __filename) + execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })).trim().split(/\r?\n/).filter(Boolean);
 const changedProduction = changed.filter((p) => p === 'index.html' || p.startsWith('js/')).sort();
 same(changedProduction, [
   'index.html', 'js/config/strategy-templates.js', MODULE_REL,

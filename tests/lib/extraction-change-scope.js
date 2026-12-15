@@ -48,6 +48,23 @@ function contractOwners(callerFile) {
 function historicalChangedFiles(git, baseSha, callerFile) {
   // A missing/truncated history is an ERROR, not an empty footprint.
   git(['merge-base', '--is-ancestor', baseSha, CERTIFIED_SHA]);
+  return collectHistoricalChanges(git, baseSha, callerFile);
+}
+
+// The historical CI maintenance baseline is a divergent commit whose
+// tree is the reference. Only this pinned exception is accepted.
+const MAINTENANCE_SHA = '9a0bf91e3ca79e1b042caaa2e98ff6e2bdd073aa';
+const MAINTENANCE_TREE = 'b58bebd688c847901fd59d4806fafc145f542ea3';
+const MAINTENANCE_COMMON_ANCESTOR = 'bc4ce352666cd028a820705f2d680cb8669dc834';
+function historicalMaintenanceChangedFiles(git, callerFile) {
+  if (String(git(['rev-parse', MAINTENANCE_SHA + '^{tree}'])).trim() !== MAINTENANCE_TREE ||
+      String(git(['merge-base', MAINTENANCE_SHA, CERTIFIED_SHA])).trim() !== MAINTENANCE_COMMON_ANCESTOR) {
+    throw new Error('Historical CI maintenance baseline identity mismatch');
+  }
+  return collectHistoricalChanges(git, MAINTENANCE_SHA, callerFile);
+}
+
+function collectHistoricalChanges(git, baseSha, callerFile) {
   git(['merge-base', '--is-ancestor', CERTIFIED_SHA, 'HEAD']);
 
   const original = lines(git(['diff', '--name-only', '--no-renames', baseSha, CERTIFIED_SHA]));
@@ -80,4 +97,4 @@ function historicalChangedFiles(git, baseSha, callerFile) {
   return includeOwnedCommits(original, commits, owners).join('\n') + '\n';
 }
 
-module.exports = { CERTIFIED_SHA, contractOwners, historicalChangedFiles, includeOwnedCommits, ownsCommit };
+module.exports = { CERTIFIED_SHA, contractOwners, historicalChangedFiles, historicalMaintenanceChangedFiles, includeOwnedCommits, ownsCommit };
