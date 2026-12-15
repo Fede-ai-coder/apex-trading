@@ -746,9 +746,7 @@ eq(identifierCount('jLastSyncShadow; jLastSync; jLastSyncCopy;', 'jLastSync'), 1
   'identifier guard ignores prefix/suffix collisions');
 
 section('7. production scope');
-const changed = execFileSync('git', ['diff', '--name-only', BASE_SHA], {
-  cwd: ROOT, encoding: 'utf8',
-}).trim().split(/\r?\n/).filter(Boolean);
+const changed = (require('./lib/extraction-change-scope').historicalChangedFiles((args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }), BASE_SHA, __filename) + execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })).trim().split(/\r?\n/).filter(Boolean);
 const changedProduction = changed.filter((rel) => rel === 'index.html' || rel.startsWith('js/')).sort();
 same(changedProduction, [
   'index.html', 'js/config/strategy-templates.js', MODULE_REL,

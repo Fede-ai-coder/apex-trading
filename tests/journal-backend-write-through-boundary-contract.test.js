@@ -1186,9 +1186,7 @@ eq(identifierCountMasked(maskLiterals('// _tradeForBackend\n"_tradeForBackend"; 
   'identifier inventory ignores comments, strings and suffix collisions');
 
 section('8. Production scope and temporary-audit replacement');
-const committedChanged = execFileSync('git', ['diff', '--name-only', BASE_SHA], {
-  cwd: ROOT, encoding: 'utf8',
-}).trim().split(/\r?\n/).filter(Boolean);
+const committedChanged = require('./lib/extraction-change-scope').historicalChangedFiles((args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }), BASE_SHA, __filename).trim().split(/\r?\n/).filter(Boolean);
 const statusChanged = execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], {
   cwd: ROOT, encoding: 'utf8',
 }).split(/\r?\n/).filter(Boolean).map((line) => line.slice(3));
