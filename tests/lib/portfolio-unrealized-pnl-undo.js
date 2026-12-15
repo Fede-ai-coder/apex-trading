@@ -103,7 +103,7 @@ const INLINE_OPEN = '<script>';
 // A documented, strictly pinned *later* Journal persistence runtime patch.
 // This is NOT part of the extraction. Tests undo that later patch BEFORE
 // replaying the original extraction's immutable, byte-exact historical proof.
-// The only accepted alternative is this one exact Git blob. Every mutation
+// The Journal patch is accepted by exact Git blob. Every mutation
 // (including one byte of foreign runtime code) still fails closed.
 const JOURNAL_RUNTIME_PATCH_BLOB = '2de425e324958ec8431edf86ddd40362a5ac172f';
 const PRE_JOURNAL_RUNTIME_COMMIT = 'c96ab505c43ff040ebc3e5eacb6149ee8454d20b';
@@ -112,7 +112,27 @@ function gitBlobSha(source) {
   const buf = Buffer.from(source, 'utf8');
   return crypto.createHash('sha1').update('blob ' + buf.length + '\0').update(buf).digest('hex');
 }
+// The later GEX navigation patch adds one static link only. Accept its exact
+// Git blob and reverse exactly that insertion before the existing Journal
+// historical peel. No unrelated bytes or unapproved document are normalized.
+const GEX_NAVIGATION_BLOB = 'fc2464363f6f474a91242f1c692a91833029c6ad';
+const GEX_NAVIGATION_LINE = "      <a class=\"ntab\" id=\"gex-research-link\" href=\"./gex-research.html\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Offline research only (opens in a new tab)\" style=\"text-decoration:none\">GEX RESEARCH</a>\n";
+const GEX_NAVIGATION_SEAM = '    </nav>\n    <button class="tbtn" onclick="showSecTab(\'system\')"';
+function undoApprovedGexNavigation(html) {
+  if (gitBlobSha(html) !== GEX_NAVIGATION_BLOB) return html;
+  const inserted = GEX_NAVIGATION_LINE + GEX_NAVIGATION_SEAM;
+  if (count(html, GEX_NAVIGATION_LINE) !== 1 || count(html, inserted) !== 1) {
+    throw new Error('GEX_NAVIGATION_UNDO_SEAM');
+  }
+  const rebuilt = html.replace(inserted, GEX_NAVIGATION_SEAM);
+  if (gitBlobSha(rebuilt) !== JOURNAL_RUNTIME_PATCH_BLOB) {
+    throw new Error('GEX_NAVIGATION_UNDO_BASE_IDENTITY');
+  }
+  return rebuilt;
+}
+
 function undoApprovedJournalRuntimePatch(html) {
+  html = undoApprovedGexNavigation(html);
   if (gitBlobSha(html) !== JOURNAL_RUNTIME_PATCH_BLOB) return html;
   if (!cachedPreJournalDocument) {
     const original = execFileSync('git', ['show', PRE_JOURNAL_RUNTIME_COMMIT + ':index.html'], {
@@ -181,9 +201,10 @@ function isApplied(html) {
 // receive a synthetic historical pass.
 function historicalShippedIndex(html) {
   if (typeof html !== 'string') throw new Error('JOURNAL_DELETE_HISTORY_BAD_INPUT');
-  // Immutable extraction snapshot or the ONE explicitly pinned delete patch:
+  // Immutable extraction snapshot or explicitly pinned later runtime patches:
   // arbitrary (including mutated) working trees are not accepted as history.
   if (digest(html) === EXTRACTED_SHA256) return html;
+  html = undoApprovedGexNavigation(html);
   if (gitBlobSha(html) !== JOURNAL_RUNTIME_PATCH_BLOB) {
     throw new Error('JOURNAL_DELETE_HISTORY_UNAPPROVED_SHIPPED_INDEX');
   }
@@ -270,5 +291,5 @@ module.exports = {
   RAW_AT, RAW_END, RAW_CHARS, RAW_SHA256,
   MODULE_CHARS, MODULE_UTF8, MODULE_LF, MODULE_SHA256,
   REINSERT_AT,
-  isApplied, undoPortfolioUnrealizedPnl, historicalShippedIndex,
+  isApplied, undoPortfolioUnrealizedPnl, historicalShippedIndex, undoApprovedGexNavigation,
 };

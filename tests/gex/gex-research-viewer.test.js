@@ -58,3 +58,23 @@ test('entrypoint is standalone and uses a restrictive CSP, not the monolith',()=
   assert.match(html,/connect-src 'none'/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/<script[^>]*>[^<]+<\/script>/);
   assert.doesNotMatch(js,/\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|innerHTML|outerHTML|DOMParser|eval)\b/);
 });
+
+test('main navigation is a single static isolated link, with exact historical reversal',()=>{
+  const root=path.resolve(__dirname,'../..');
+  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+  const {undoApprovedGexNavigation,historicalShippedIndex}=require('../lib/portfolio-unrealized-pnl-undo.js');
+  const git=(args)=>require('node:child_process').execFileSync('git',args,{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});
+  const base=git(['show','e638a5ad513121b738a1c527bf644727dfa30f97:index.html']);
+  const line="      <a class=\"ntab\" id=\"gex-research-link\" href=\"./gex-research.html\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Offline research only (opens in a new tab)\" style=\"text-decoration:none\">GEX RESEARCH</a>\n";
+  const seam='    </nav>\n    <button class="tbtn" onclick="showSecTab(\'system\')"';
+  assert.equal(base.split(seam).length,2);
+  assert.equal(html,base.replace(seam,line+seam));
+  assert.equal(html.split('id="gex-research-link"').length,2);
+  assert.equal(undoApprovedGexNavigation(html),base);
+  assert.equal(historicalShippedIndex(html),historicalShippedIndex(base));
+  for(const mutant of [html+' ',html.replace('rel="noopener noreferrer"','rel="opener"'),html.replace(line,line+line),html.replace(line,'' )+' ']){
+    assert.equal(undoApprovedGexNavigation(mutant),mutant);
+    assert.throws(()=>historicalShippedIndex(mutant),/UNAPPROVED_SHIPPED_INDEX/);
+  }
+  assert.equal(undoApprovedGexNavigation(base),base);
+});
