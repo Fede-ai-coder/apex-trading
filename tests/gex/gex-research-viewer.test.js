@@ -58,3 +58,30 @@ test('entrypoint is standalone and uses a restrictive CSP, not the monolith',()=
   assert.match(html,/connect-src 'none'/);assert.match(html,/script-src 'self'/);assert.doesNotMatch(html,/<script[^>]*>[^<]+<\/script>/);
   assert.doesNotMatch(js,/\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|innerHTML|outerHTML|DOMParser|eval)\b/);
 });
+
+// The maintenance tree is not an extraction ancestor. Its identity must be
+// pinned, and an owned commit must still expose a forbidden workflow edit.
+test('historical maintenance preserves owner changes and rejects wrong baseline identity', () => {
+  const scope = require('../lib/extraction-change-scope');
+  const caller = path.resolve(__dirname, '../pretrade-risk-modal-boundary-contract.test.js');
+  const owner = 'tests/pretrade-risk-modal-boundary-contract.test.js';
+  const base = '9a0bf91e3ca79e1b042caaa2e98ff6e2bdd073aa';
+  const cert = scope.CERTIFIED_SHA, calls = [];
+  function git(args) {
+    calls.push(args);
+    if (args[0] === 'rev-parse') return 'b58bebd688c847901fd59d4806fafc145f542ea3\n';
+    if (args[0] === 'merge-base' && args[1] !== '--is-ancestor') return 'bc4ce352666cd028a820705f2d680cb8669dc834\n';
+    if (args[0] === 'merge-base' && args[2] === base) throw new Error('not an ancestor');
+    if (args[0] === 'merge-base') return '';
+    if (args[0] === 'diff') return 'scripts/historical-change.sh\n';
+    if (args[0] === 'log' && args.includes('--no-merges')) return '@@EXTRACTION_COMMIT:1\n.github/workflows/gex-research-viewer.yml\n@@EXTRACTION_COMMIT:2\n'+owner+'\n.github/workflows/owner-change.yml\n';
+    if (args[0] === 'log') return '';
+    throw new Error('unexpected git call');
+  }
+  assert.deepEqual(scope.historicalMaintenanceChangedFiles(git,caller).trim().split('\n'),['.github/workflows/owner-change.yml','scripts/historical-change.sh',owner].sort());
+  assert.ok(calls.some(a=>a[0]==='diff' && a.includes(base) && a.includes(cert)));
+  assert.ok(calls.some(a=>a[0]==='merge-base' && a[1]==='--is-ancestor' && a[2]===cert && a[3]==='HEAD'));
+  assert.throws(()=>scope.historicalChangedFiles(git,base,caller),/not an ancestor/);
+  assert.throws(()=>scope.historicalMaintenanceChangedFiles(a=>a[0]==='rev-parse'?'wrong':git(a),caller),/baseline identity mismatch/);
+  assert.throws(()=>scope.historicalMaintenanceChangedFiles(a=>a[0]==='merge-base'&&a[1]!=='--is-ancestor'?'wrong':git(a),caller),/baseline identity mismatch/);
+});
