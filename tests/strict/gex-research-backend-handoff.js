@@ -2,7 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),{createHash,webcrypto}=require('node:crypto'),{pathToFileURL}=require('node:url'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {verifyExport}=require('../js/ui/gex-research-panel.js');
+const {verifyExport}=require('../../js/ui/gex-research-panel.js');
 const pin='30360aab8ea7826e83fefbbe5660079c0de26238';
 class N{constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];}appendChild(x){this.children.push(x);}setAttribute(){}get textContent(){return this.text+this.children.map(x=>x.textContent).join('');}}
 const doc={createElement:t=>new N(t),createTextNode:t=>new N('#text',t),createDocumentFragment:()=>new N('#fragment')};
