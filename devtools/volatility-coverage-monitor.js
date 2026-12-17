@@ -50,6 +50,8 @@
   const dividendAuditLabel = state => AUDIT_STATE_TEXT[state] || 'non riportato';
   const SCRIPT_BACKEND = 'https://apex-tastytrade-backend-dev-production.up.railway.app';
   const TIMEOUT_MS = 20000;
+  const COVERAGE_PAGE_TIMEOUT_MS = 60000; // read-only paginated diagnostics, not job POSTs
+  const COVERAGE_PAGE_ATTEMPTS = 2;
   const RECOVERY_PATH = '/dev/market/candles/store/recovery-always-on';
   const RECOVERY_VERSION = 'APEX_1D_ALWAYS_ON_RECOVERY_STATE_V1';
   const REFRESH_PATH = '/debug/volatility-carry/iv-refresh';
@@ -249,7 +251,8 @@
   }
 
   // The pages of ONE read: one universe (same digest), one RV session date and one IV date, every symbol once.
-  function combinePages(pages) {
+  function combinePages(pages) { return combineValidatedPages(pages, false); }
+  function combineValidatedPages(pages, allowIncomplete) {
     if (!Array.isArray(pages) || !pages.length || pages.length > MAX_PAGES) throw Error('COVERAGE_PAGES_INVALID');
     const first = pages[0];
     const digest = first && first.universe && first.universe.digest;
@@ -281,7 +284,7 @@
       offset += page.rows.length;
     }
     const last = pages[pages.length - 1];
-    if (last.nextOffset !== null || rows.length !== first.universe.count) throw Error('COVERAGE_UNIVERSE_INCOMPLETE');
+    if (!allowIncomplete && (last.nextOffset !== null || rows.length !== first.universe.count)) throw Error('COVERAGE_UNIVERSE_INCOMPLETE');
     return {
       universe: first.universe, asOfSessionDate: first.asOfSessionDate, ivAsOfDate: first.ivAsOfDate,
       generatedFrom: first.generatedAt, generatedTo: last.generatedAt, sources: first.sources, warnings, rows, pageGeneratedAt,
@@ -1461,6 +1464,34 @@
     throw Error('COVERAGE_HTTP_' + resp.status + ': ' + reason);
   }
 
+  // One child controller per GET attempt: timeout is not panel cancellation.
+  // Race the deadline even if a transport ignores abort; late responses cannot commit.
+  async function readCoveragePage(url, apiKey, parent, onRetry) {
+    for (let attempt = 1; attempt <= COVERAGE_PAGE_ATTEMPTS; attempt++) {
+      if (parent.aborted) throw Error('COVERAGE_READ_CANCELLED');
+      const child = new AbortController();
+      let timer;
+      let cancel;
+      const deadline = new Promise((_, reject) => {
+        cancel = () => { reject(Error('COVERAGE_READ_CANCELLED')); child.abort(); };
+        parent.addEventListener('abort', cancel, { once: true });
+        timer = setTimeout(() => { reject(Error('COVERAGE_PAGE_TIMEOUT')); child.abort(); }, COVERAGE_PAGE_TIMEOUT_MS);
+      });
+      try {
+        const page = await Promise.race([deadline, fetchJson(url, apiKey, child.signal)]);
+        if (parent.aborted) throw Error('COVERAGE_READ_CANCELLED');
+        return page;
+      } catch (error) {
+        if (parent.aborted) throw Error('COVERAGE_READ_CANCELLED');
+        if (error?.message !== 'COVERAGE_PAGE_TIMEOUT' || attempt === COVERAGE_PAGE_ATTEMPTS) throw error;
+      } finally {
+        clearTimeout(timer);
+        parent.removeEventListener('abort', cancel);
+      }
+      if (onRetry) onRetry();
+    }
+  }
+
   function formattedStamp(value) {
     if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return '—';
     return new Intl.DateTimeFormat('it-IT',{timeZone:'Europe/Rome',day:'2-digit',month:'2-digit',
@@ -1823,7 +1854,7 @@
       }
       $('table').addEventListener('click', event => {
         const target = event.target && event.target.closest ? event.target.closest('button') : null;
-        if (!target) return;
+        if (!target || !data) return; // partial preview is not an actionable snapshot
         const key = target.getAttribute('data-sort');
         if (key) {
           view.sort = view.sort.key === key && view.sort.dir === 'asc' ? { key, dir: 'desc' } : { key, dir: 'asc' };
@@ -2010,13 +2041,15 @@
         if (!data) {
           $('summary').innerHTML = ''; $('table').innerHTML = ''; detail.innerHTML = ''; $('count').textContent = '';
           $('filters').hidden = true;
+          $('freshness').textContent = 'Ultimi dati IV/RV: in lettura…';
         }
         state.className = 'info';
         const controller = new AbortController();
         current = controller;
         const runHost = host;
         const signal = controller.signal;
-        let timeout = null;
+        let completed = false;
+        let validatedCount = 0;
         try {
           const pages = [];
           for (let offset = 0, digest = null; ;) {
@@ -2024,12 +2057,22 @@
             if (signal.aborted || current !== controller || host !== runHost) return;
             if (pages.length >= MAX_PAGES) throw Error('COVERAGE_TOO_MANY_PAGES');
             state.textContent = 'Lettura pagina ' + (pages.length + 1) + (digest ? '/' + Math.ceil(pages[0].universe.count / PAGE_SIZE) : '') + '…';
-            timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-            const page = await fetchJson(BACKEND + PATH + '?offset=' + offset + '&limit=' + PAGE_SIZE +
-              (digest ? '&universeDigest=' + encodeURIComponent(digest) : ''), S.backendKey, signal);
-            clearTimeout(timeout); timeout = null;
+            const page = await readCoveragePage(BACKEND + PATH + '?offset=' + offset + '&limit=' + PAGE_SIZE +
+              (digest ? '&universeDigest=' + encodeURIComponent(digest) : ''), S.backendKey, signal, () => {
+                if (current === controller && host === runHost)
+                  state.textContent = 'Timeout pagina ' + (pages.length + 1) + ': unico nuovo tentativo…';
+              });
+            if (signal.aborted || current !== controller || host !== runHost) return;
             checkPage(page, offset, digest);
             pages.push(page);
+            const prefix = combineValidatedPages(pages, true);
+            validatedCount = prefix.rows.length;
+            if (!data && page.nextOffset !== null) {
+              // No data assignment, summary, filter, export, detail or acquisition until complete.
+              $('count').textContent = 'ANTEPRIMA PARZIALE — ' + validatedCount + ' di ' + prefix.universe.count + ' titoli verificati; non esportabile.';
+              $('table').innerHTML = renderTable(prefix.rows, view.sort, ivCache(), 'NOT_READ');
+              $('freshness').textContent = 'Lettura IV/RV parziale; snapshot completo non disponibile.';
+            }
             digest = page.universe.digest;
             if (page.nextOffset === null) break;
             offset = page.nextOffset;
@@ -2037,6 +2080,7 @@
           const combined = combinePages(pages);
           if (current !== controller || host !== runHost) return;
           data = combined;
+          completed = true;
           data.yangZhang = { status: 'LOADING', readError: null };
           lastReadAt = Date.now();
           $('yz-status').textContent = renderYangZhangStatus(data);
@@ -2064,11 +2108,17 @@
           // call startRefresh; one explicit click still uses force=true.
         } catch (error) {
           if (current !== controller || host !== runHost) return;
-          state.textContent = signal.aborted ? 'Richiesta annullata o scaduta (' + TIMEOUT_MS / 1000 + ' s per pagina).'
-            : (error && error.message) || 'Errore di lettura.';
+          const timedOut = error?.message === 'COVERAGE_PAGE_TIMEOUT';
+          state.textContent = (timedOut ? 'Timeout Coverage dopo due tentativi (60 s ciascuno). Titoli verificati: ' + validatedCount + '.'
+            : (error && error.message) || 'Errore di lettura.') +
+            (data ? ' Resta visibile l’ultima lettura completa, non aggiornata.' : '');
+          if (!data && !timedOut) {
+            $('table').innerHTML = ''; $('count').textContent = '';
+          }
+          if (!data) $('freshness').textContent = timedOut && validatedCount
+            ? 'Lettura interrotta: anteprima parziale, non esportabile.' : 'Lettura IV/RV non completata.';
           state.className = 'error';
         } finally {
-          if (timeout) clearTimeout(timeout);
           if (current === controller && host === runHost) {
             run.disabled = false; busy = false; current = null;
             csv.disabled = !data;
@@ -2076,7 +2126,7 @@
             if (pendingJobRead) { pendingJobRead = false; void analyze(); }
             else {
               scheduleCoverageRead();
-              if (autoOpenPending && data) {
+              if (autoOpenPending && completed && data) {
                 autoOpenPending = false;
                 if (shouldAutoAcquireIv(data)) void startRefresh(false);
               }
