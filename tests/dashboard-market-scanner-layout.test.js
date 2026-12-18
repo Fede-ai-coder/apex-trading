@@ -1352,6 +1352,63 @@ async function testCoverageLifecycle() {
   assert.equal(pending(period).length,0);
   assert.equal(pending(5000).length,0);
 
+  // Slow Coverage reads: the deadline belongs to the attempt, not the run.
+  // A validated prefix remains diagnostic only, never exportable or actionable.
+  const slowAt=requests.length, slowYz=yzRequests.length;
+  launcher.click();
+  const slow=roots[roots.length-1].fields;
+  requests[slowAt].resolve(ok(pages[0])); await flush();
+  assert.match(slow.count.textContent,/ANTEPRIMA PARZIALE.*25 di 60/);
+  assert.match(slow.table.innerHTML,/U000/);
+  assert.equal(slow.csv.disabled,true);
+  assert.equal(slow['refresh-run'].disabled,true);
+  assert.equal(yzRequests.length,slowYz);
+  const oldPage=requests[slowAt+1];
+  fire(60000); await flush();
+  assert.equal(oldPage.options.signal.aborted,true);
+  assert.equal(requests.length,slowAt+3);
+  assert.equal(requests[slowAt+2].url,oldPage.url,'retry only the failed offset, with same digest');
+  assert.equal(requests[slowAt+2].options.signal.aborted,false);
+  oldPage.resolve(ok(pages[1])); await flush();
+  assert.match(slow.count.textContent,/25 di 60/,'late timed-out response cannot advance the prefix');
+  fire(60000); await flush();
+  assert.equal(requests.length,slowAt+3,'exactly one retry');
+  assert.match(slow.state.textContent,/Timeout Coverage dopo due tentativi/);
+  assert.match(slow.count.textContent,/ANTEPRIMA PARZIALE/);
+  assert.equal(slow.csv.disabled,true);
+  assert.equal(slow['refresh-run'].disabled,true);
+  assert.equal(slow.run.disabled,false);
+  assert.equal(yzRequests.length,slowYz);
+  assert.equal(pending(60000).length,0);
+  // A fresh user read can succeed after the failed one; no mixing of prefixes.
+  const resumedAt=requests.length; slow.run.click();
+  await replyPages(resumedAt,pages);
+  assert.match(slow.state.textContent,/Completato: 60 titoli/);
+  assert.equal(slow.csv.disabled,false);
+  assert.equal(yzRequests.length,slowYz+3);
+  slow.close.click();
+  // Cancel during the retry: no third attempt, no stale paint, no leaked timer.
+  const cancelAt=requests.length; launcher.click();
+  const cancelUi=roots[roots.length-1].fields;
+  fire(60000); await flush();
+  assert.equal(requests.length,cancelAt+2);
+  cancelUi.close.click(); await flush();
+  assert.equal(requests[cancelAt+1].options.signal.aborted,true);
+  assert.equal(pending(60000).length,0);
+  requests[cancelAt+1].resolve(ok(small)); await flush();
+  assert.equal(requests.length,cancelAt+2);
+  // Semantic/HTTP failures are not retried as timeouts.
+  const conflictAt=requests.length; launcher.click();
+  const conflictUi=roots[roots.length-1].fields;
+  requests[conflictAt].resolve(ok(pages[0])); await flush();
+  requests[conflictAt+1].resolve({ok:false,status:409,json:async()=>({error:'COVERAGE_UNIVERSE_CHANGED'})});
+  await flush();
+  assert.equal(requests.length,conflictAt+2);
+  assert.match(conflictUi.state.textContent,/universo è cambiato/);
+  assert.equal(conflictUi.table.innerHTML,'','inconsistent universe discards the preview');
+  assert.equal(conflictUi.csv.disabled,true);
+  conflictUi.close.click();
+
   // The same source does not attach a launcher when backend is PROD.
   launcher=null;
   vm.runInNewContext(covSource,Object.assign({},context,{BACKEND:'https://apex-tastytrade-backend-production.up.railway.app'}),
